@@ -1,0 +1,62 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { auth, db } from "@/lib/firebase";
+import { signInAnonymously } from "firebase/auth";
+import { addDoc, collection, doc, getDocs, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
+
+export default function Room({ params }: { params: { code: string } }) {
+  const sp = useSearchParams();
+  const teamName = sp.get("team") || "Team";
+  const [roomId, setRoomId] = useState("");
+  const [teamId, setTeamId] = useState("");
+  const [room, setRoom] = useState<any>(null);
+  const [question, setQuestion] = useState<any>(null);
+  const [answer, setAnswer] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      await signInAnonymously(auth);
+      const rs = await getDocs(query(collection(db, "rooms"), where("code","==", params.code)));
+      if (rs.empty) { alert("Room not found"); return; }
+      const rid = rs.docs[0].id; setRoomId(rid);
+      const uid = auth.currentUser!.uid;
+      await setDoc(doc(db, `rooms/${rid}/teams/${uid}`), { name: teamName, present: true }, { merge: true });
+      setTeamId(uid);
+      const unsubRoom = onSnapshot(doc(db, "rooms", rid), d => setRoom({ id: d.id, ...d.data() }));
+      return () => { unsubRoom(); };
+    })();
+  }, [params.code, teamName]);
+
+  useEffect(() => {
+    if (!roomId || room?.currentQuestion == null) return;
+    const qref = query(collection(db, `rooms/${roomId}/questions`), where("index","==", room.currentQuestion));
+    const unsub = onSnapshot(qref, s => setQuestion(s.empty ? null : s.docs[0].data()));
+    return () => unsub();
+  }, [roomId, room?.currentQuestion]);
+
+  const submit = async () => {
+    if (!room || question == null) return;
+    await addDoc(collection(db, `rooms/${roomId}/submissions`), {
+      teamId, questionIndex: room.currentQuestion, answer, timestamp: serverTimestamp()
+    });
+    setAnswer("");
+    alert("Answer submitted!");
+  };
+
+  if (!room) return <main className="p-6">Joining room…</main>;
+  if (room.status !== "live") return <main className="p-6">Waiting for host…</main>;
+
+  return (
+    <main className="p-6 space-y-4">
+      <h1 className="text-xl font-semibold">{teamName}</h1>
+      {question ? (
+        <>
+          <div className="text-lg">{question.text}</div>
+          <input className="border p-3 w-full rounded" value={answer} onChange={e=>setAnswer(e.target.value)} placeholder="Type your answer" />
+          <button className="bg-black text-white px-4 py-2 rounded" onClick={submit}>Submit</button>
+        </>
+      ) : <div>Waiting for question…</div>}
+    </main>
+  );
+}

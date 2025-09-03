@@ -1,0 +1,29 @@
+"use client";
+import { useState } from "react";
+import { auth, db } from "@/lib/firebase";
+import { signInAnonymously } from "firebase/auth";
+import { collection, getDocs, query, where } from "firebase/firestore";
+import { useRouter } from "next/navigation";
+
+export default function Join() {
+  const [code, setCode] = useState("");
+  const [team, setTeam] = useState("");
+  const r = useRouter();
+
+  const join = async () => {
+    if (!code || !team) return alert("Enter room code and team name");
+    await signInAnonymously(auth);
+    const snap = await getDocs(query(collection(db, "rooms"), where("code", "==", code.toUpperCase())));
+    if (snap.empty) return alert("Room not found");
+    r.push(`/room/${code.toUpperCase()}?team=${encodeURIComponent(team)}`);
+  };
+
+  return (
+    <main className="p-6 max-w-md mx-auto space-y-4">
+      <h1 className="text-2xl font-bold">Join a Trivia Room</h1>
+      <input className="border p-3 w-full rounded" placeholder="ROOM CODE" value={code} onChange={e=>setCode(e.target.value)} />
+      <input className="border p-3 w-full rounded" placeholder="Team name" value={team} onChange={e=>setTeam(e.target.value)} />
+      <button className="bg-black text-white px-4 py-2 rounded" onClick={join}>Enter</button>
+    </main>
+  );
+}

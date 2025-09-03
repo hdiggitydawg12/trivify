@@ -1,0 +1,51 @@
+"use client";
+import { useEffect, useState } from "react";
+import { db } from "@/lib/firebase";
+import { collection, onSnapshot, query, where } from "firebase/firestore";
+type TeamRow = { name: string; score: number };
+
+export default function View({ params }: { params: { code: string } }) {
+  const [roomId, setRoomId] = useState("");
+  const [rows, setRows] = useState<TeamRow[]>([]);
+
+  useEffect(() => {
+    (async () => {
+      const rooms = await import("firebase/firestore").then(({ getDocs }) =>
+        getDocs(query(collection(db, "rooms"), where("code","==", params.code)))
+      );
+      if (rooms.empty) return;
+      const rid = rooms.docs[0].id; setRoomId(rid);
+
+      const subsRef = collection(db, `rooms/${rid}/submissions`);
+      const teamsRef = collection(db, `rooms/${rid}/teams`);
+
+      const teamsMap = new Map<string, string>();
+      const unsubTeams = onSnapshot(teamsRef, s => s.docs.forEach(d => teamsMap.set(d.id, (d.data() as any).name)));
+
+      const unsubSubs = onSnapshot(subsRef, s => {
+        const scores = new Map<string, number>();
+        s.docs.forEach(d => {
+          const sub = d.data() as any;
+          const prev = scores.get(sub.teamId) || 0;
+          scores.set(sub.teamId, prev + (sub.finalScore || 0));
+        });
+        const arr: TeamRow[] = Array.from(scores.entries()).map(([teamId, score]) => ({
+          name: teamsMap.get(teamId) || teamId.slice(0,6),
+          score
+        })).sort((a,b)=>b.score-a.score);
+        setRows(arr);
+      });
+
+      return () => { unsubTeams(); unsubSubs(); };
+    })();
+  }, [params.code]);
+
+  return (
+    <main className="p-10">
+      <h1 className="text-4xl font-black mb-6">Leaderboard</h1>
+      <ol className="space-y-2 text-2xl">
+        {rows.map((t, i) => <li key={t.name}>{i+1}. {t.name} — {t.score}</li>)}
+      </ol>
+    </main>
+  );
+}

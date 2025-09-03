@@ -1,0 +1,119 @@
+"use client";
+import { useEffect, useState } from "react";
+import QR from "@/components/QR";
+import { auth, db } from "@/lib/firebase";
+import { sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "firebase/auth";
+import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
+import * as stringSimilarity from "string-similarity";
+import deburr from "lodash/deburr";
+
+const code6 = () => Math.random().toString(36).toUpperCase().slice(2,8);
+const norm = (s: string) => deburr((s || "").toLowerCase()).replace(/[^a-z0-9\s]/g,"").replace(/\s+/g," ").trim();
+
+export default function Host() {
+  const [email, setEmail] = useState("");
+  const [roomId, setRoomId] = useState("");
+  const [code, setCode] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && isSignInWithEmailLink(auth, window.location.href)) {
+      const stored = window.localStorage.getItem("emailForSignIn") || "";
+      if (stored) signInWithEmailLink(auth, stored, window.location.href).catch(()=>{});
+    }
+  }, []);
+
+  const sendLink = async () => {
+    if (!email) return;
+    await sendSignInLinkToEmail(auth, email, { url: window.location.href, handleCodeInApp: true });
+    window.localStorage.setItem("emailForSignIn", email);
+    alert("Check your email for the sign-in link and click it.");
+  };
+
+  const createRoom = async () => {
+    if (!auth.currentUser) return alert("Sign in first (email link).");
+    const c = code6();
+    const ref = await addDoc(collection(db, "rooms"), {
+      code: c, status: "lobby", hostUid: auth.currentUser.uid, currentQuestion: 0, createdAt: serverTimestamp()
+    });
+    setRoomId(ref.id); setCode(c);
+  };
+
+  const seedSampleQuestions = async () => {
+    if (!roomId) return;
+    const qs = [
+      { index: 0, text: "What is the capital of Canada?", points: 1, answerKey: ["Ottawa","Ottawe"] },
+      { index: 1, text: "Who wrote 'Karma Police'?", points: 1, answerKey: ["Radiohead"] },
+      { index: 2, text: "Which planet is the Red Planet?", points: 1, answerKey: ["Mars"] },
+    ];
+    for (const q of qs) await addDoc(collection(db, `rooms/${roomId}/questions`), q);
+    alert("Added 3 sample questions.");
+  };
+
+  const startGame = async () => {
+    if (!roomId) return;
+    await updateDoc(doc(db, "rooms", roomId), { status: "live", currentQuestion: 0 });
+  };
+
+  const setQuestionIndex = async () => {
+    if (!roomId) return;
+    const val = prompt("Enter the question index (0-based)");
+    if (val == null) return;
+    await updateDoc(doc(db, "rooms", roomId), { currentQuestion: Number(val) });
+  };
+
+  const autoMarkCurrent = async () => {
+    if (!roomId) return;
+
+    const roomSnap = await getDoc(doc(db, "rooms", roomId));
+    const current = roomSnap.data()?.currentQuestion;
+    if (current == null) return alert("No currentQuestion set.");
+
+    const qSnap = await getDocs(query(collection(db, `rooms/${roomId}/questions`), where("index","==", current)));
+    if (qSnap.empty) return alert("Question not found.");
+    const q = qSnap.docs[0].data() as any;
+    const keys = (q.answerKey || []).map((k: string) => norm(k));
+    const points = q.points || 1;
+
+    const subsSnap = await getDocs(query(collection(db, `rooms/${roomId}/submissions`), where("questionIndex","==", current)));
+    if (subsSnap.empty) return alert("No submissions for this question.");
+
+    const batch = writeBatch(db);
+    subsSnap.forEach(d => {
+      const sub = d.data() as any;
+      const player = norm(sub.answer);
+      const best = stringSimilarity.findBestMatch(player, keys);
+      const auto = best.bestMatch.rating >= 0.85 ? points : 0;
+      batch.update(d.ref, { normalized: player, autoScore: auto, finalScore: auto, markedBy: auth.currentUser?.uid || null });
+    });
+    await batch.commit();
+    alert("Auto-marked current question.");
+  };
+
+  return (
+    <main className="p-6 space-y-6">
+      <h1 className="text-2xl font-bold">Host Console</h1>
+
+      {!auth.currentUser && (
+        <div className="space-x-2">
+          <input className="border p-2 rounded" placeholder="you@bar.com" value={email} onChange={e=>setEmail(e.target.value)} />
+          <button className="bg-black text-white px-3 py-2 rounded" onClick={sendLink}>Email me a sign-in link</button>
+        </div>
+      )}
+
+      <div className="space-x-2">
+        <button className="bg-black text-white px-3 py-2 rounded" onClick={createRoom}>Create Room</button>
+        <button className="bg-blue-600 text-white px-3 py-2 rounded" onClick={seedSampleQuestions} disabled={!roomId}>Add Sample Questions</button>
+        <button className="bg-green-600 text-white px-3 py-2 rounded" onClick={startGame} disabled={!roomId}>Start Game</button>
+        <button className="bg-gray-700 text-white px-3 py-2 rounded" onClick={setQuestionIndex} disabled={!roomId}>Set Question Index</button>
+        <button className="bg-purple-700 text-white px-3 py-2 rounded" onClick={autoMarkCurrent} disabled={!roomId}>Auto-mark Current</button>
+      </div>
+
+      {code && (
+        <div className="space-y-3">
+          <div className="text-lg">Room Code: <strong>{code}</strong></div>
+          <QR url={`${typeof window !== "undefined" ? window.location.origin : ""}/join?code=${code}`} />
+        </div>
+      )}
+    </main>
+  );
+}

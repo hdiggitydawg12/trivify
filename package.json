@@ -6,7 +6,11 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "deploy:rules": "firebase deploy --only firestore:rules",
+    "deploy:indexes": "firebase deploy --only firestore:indexes",
+    "deploy:db": "firebase deploy --only firestore",
+    "deploy:safe": "firebase deploy --except functions"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.85.9",
